@@ -1,0 +1,74 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-translator-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run tests
+        run: dotnet test tests/ScreenTranslator.Tests/ScreenTranslator.Tests.csproj --configuration Release
+
+  publish:
+    name: Publish Windows x64
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish framework-dependent single-file app
+        run: >
+          dotnet publish src/ScreenTranslator/ScreenTranslator.csproj
+          --configuration Release --runtime win-x64 --self-contained false --output dist/framework-dependent
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+
+      - name: Publish self-contained single-file app
+        run: >
+          dotnet publish src/ScreenTranslator/ScreenTranslator.csproj
+          --configuration Release --runtime win-x64 --self-contained true --output dist/self-contained
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+
+      - name: Prepare artifact folders
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/artifacts/self-contained, dist/artifacts/framework-dependent | Out-Null
+          Copy-Item dist/self-contained/ScreenTranslator.exe, README.fa.md, LICENSE -Destination dist/artifacts/self-contained/
+          Copy-Item dist/framework-dependent/ScreenTranslator.exe, README.fa.md, LICENSE -Destination dist/artifacts/framework-dependent/
+
+      - name: Upload self-contained build
+        uses: actions/upload-artifact@v5
+        with:
+          name: ScreenTranslator-win-x64-self-contained
+          path: dist/artifacts/self-contained/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload smaller framework-dependent build
+        uses: actions/upload-artifact@v5
+        with:
+          name: ScreenTranslator-win-x64-framework-dependent
+          path: dist/artifacts/framework-dependent/*
+          if-no-files-found: error
+          retention-days: 14
